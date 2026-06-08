@@ -1,0 +1,87 @@
+export const API_BASE_URL = "http://localhost:8000";
+
+export const CATEGORIES = ["Food & Drinks", "Animals", "Scenery", "People"];
+
+async function request(path, options = {}) {
+  const response = await fetch(`${API_BASE_URL}${path}`, options);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail || `Request failed with status ${response.status}`);
+  }
+  if (response.status === 204) return null;
+  return response.json();
+}
+
+export const getFolders = (userId) => request(`/folders/${userId}`);
+
+export const createFolder = (userId, name) =>
+  request("/folders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId, name }),
+  });
+
+export const updateFolderName = (folderId, name) =>
+  request(`/folders/${folderId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+
+export const deleteFolder = (folderId) => request(`/folders/${folderId}`, { method: "DELETE" });
+
+export const setFolderCover = (folderId, photoId) =>
+  request(`/folders/${folderId}/cover`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ photo_id: photoId }),
+  });
+
+export const getPhotos = (folderId, category, sort) => {
+  const params = new URLSearchParams();
+  if (category) params.set("category", category);
+  if (sort) params.set("sort", sort);
+  const query = params.toString();
+  return request(`/folders/${folderId}/photos${query ? `?${query}` : ""}`);
+};
+
+export const deletePhoto = (photoId) => request(`/photos/${photoId}`, { method: "DELETE" });
+
+/**
+ * Uploads one or many files in a single multipart request and reports
+ * progress via `onProgress(percent)` (based on bytes sent — `fetch` has no
+ * upload-progress API, so this uses XMLHttpRequest directly).
+ * Resolves with the array of created photo records.
+ */
+export function uploadPhotos(folderId, files, onProgress) {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    Array.from(files).forEach((file) => formData.append("files", file));
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_BASE_URL}/upload/${folderId}`);
+
+    xhr.upload.onprogress = (event) => {
+      if (onProgress && event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      let body = {};
+      try {
+        body = JSON.parse(xhr.responseText || "[]");
+      } catch {
+        // leave body as {}
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body);
+      } else {
+        reject(new Error(body.detail || `Upload failed with status ${xhr.status}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Network error during upload"));
+
+    xhr.send(formData);
+  });
+}

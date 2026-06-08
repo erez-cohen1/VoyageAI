@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Database & uploaded media (local dev artifacts)
+backend/travel_app.db
+backend/uploads/
+
+# Hugging Face / torch model cache
+.cache/
+
+# Node / frontend
+frontend/node_modules/
+frontend/dist/
+
+# Editors
+.vscode/
+.idea/

@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply m-0 bg-neutral-50 text-neutral-700 antialiased;
+  }
+
+  h1 {
+    @apply font-serif text-3xl font-bold tracking-tight text-neutral-900;
+  }
+
+  h2 {
+    @apply font-serif text-2xl font-bold tracking-tight text-neutral-900;
+  }
+
+  h3 {
+    @apply font-sans text-lg font-semibold text-neutral-900;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-600 active:scale-[0.98];
+  }
+
+  .btn-secondary {
+    @apply rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-800;
+  }
+
+  .input-base {
+    @apply rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-base text-neutral-900 shadow-sm transition placeholder:text-neutral-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100;
+  }
+
+  .card {
+    @apply rounded-xl border border-neutral-200 bg-white shadow-sm transition-all;
+  }
+
+  .card-hover {
+    @apply hover:-translate-y-1 hover:shadow-md;
+  }
+}
+
+@layer utilities {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+  }
+
+  .text-gradient {
+    @apply bg-gradient-to-r from-brand-500 to-brand-600 bg-clip-text text-transparent;
+  }
+}
