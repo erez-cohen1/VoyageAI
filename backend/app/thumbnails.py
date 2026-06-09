@@ -8,7 +8,7 @@ from PIL import ExifTags, Image, ImageOps
 # Format used by EXIF "DateTimeOriginal" / "DateTime" tags, e.g. "2026:06:08 14:30:00".
 EXIF_DATETIME_FORMAT = "%Y:%m:%d %H:%M:%S"
 
-# Galleries and cover art render dozens of photos at once — a 400x400 JPEG at
+# Galleries and cover art render dozens of photos at once - a 400x400 JPEG at
 # quality 85 lands around ~30-60KB, versus multi-MB originals, so the grid
 # loads near-instantly and only the single photo a user opens in the lightbox
 # costs a full-resolution fetch.
@@ -19,7 +19,7 @@ THUMBNAIL_QUALITY = 85
 def save_thumbnail(source_path: str, destination_path: str) -> None:
     """Creates a <=400x400 JPEG copy of `source_path` at `destination_path`,
     converting to RGB first so PNG/WebP transparency doesn't break JPEG
-    encoding. This is blocking CPU work — request-path callers should run it
+    encoding. This is blocking CPU work - request-path callers should run it
     inside `run_in_threadpool`.
     """
     with Image.open(source_path) as image:
@@ -34,8 +34,8 @@ def read_taken_at(source_path: str) -> "datetime | None":
     the coarser "DateTime" tag) so galleries can be ordered by when a photo
     was actually taken rather than when it was uploaded. Returns None when the
     image has no EXIF data or an unparsable timestamp (e.g. screenshots, edited
-    PNGs) — callers fall back to `Photo.uploaded_at`. This opens and decodes
-    the file, so it's blocking I/O — request-path callers should run it inside
+    PNGs) - callers fall back to `Photo.uploaded_at`. This opens and decodes
+    the file, so it's blocking I/O - request-path callers should run it inside
     `run_in_threadpool`.
     """
     try:

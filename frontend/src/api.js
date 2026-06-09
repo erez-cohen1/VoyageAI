@@ -1,6 +1,24 @@
 export const API_BASE_URL = "http://localhost:8000";
 
-export const CATEGORIES = ["Food & Drinks", "Animals", "Scenery", "People"];
+// Mirrors ai_service.CATEGORIES on the backend (the AI's label set). The
+// dashboard/gallery render an icon + display name per category - see ui.jsx.
+export const CATEGORIES = ["Scenery", "People", "Food & Drinks", "Animals"];
+
+/** "Nov 2025" - used for trip/album dates (from a folder's created_at). */
+export function formatMonthYear(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-US", { month: "short", year: "numeric" });
+}
+
+/** "Nov 18" - used for individual photo dates (taken_at, falling back to upload). */
+export function formatDayMonth(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
 
 async function request(path, options = {}) {
   const response = await fetch(`${API_BASE_URL}${path}`, options);
@@ -21,11 +39,13 @@ export const createFolder = (userId, name) =>
     body: JSON.stringify({ user_id: userId, name }),
   });
 
-export const updateFolderName = (folderId, name) =>
+// Partial update - pass any subset of { name, place }. An empty/whitespace
+// `place` clears the album's location on the backend.
+export const updateFolder = (folderId, payload) =>
   request(`/folders/${folderId}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(payload),
   });
 
 export const deleteFolder = (folderId) => request(`/folders/${folderId}`, { method: "DELETE" });
@@ -49,7 +69,7 @@ export const deletePhoto = (photoId) => request(`/photos/${photoId}`, { method: 
 
 /**
  * Uploads one or many files in a single multipart request and reports
- * progress via `onProgress(percent)` (based on bytes sent — `fetch` has no
+ * progress via `onProgress(percent)` (based on bytes sent - `fetch` has no
  * upload-progress API, so this uses XMLHttpRequest directly).
  * Resolves with the array of created photo records.
  */

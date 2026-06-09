@@ -1,4 +1,4 @@
-# Travel Photo Album — AI-Powered Vacation Albums
+# Voyage
 
 A local-first photo album app: create folders per trip, upload photos at any
 time, and let a locally-running YOLOv8 object-detection model auto-tag each
@@ -91,21 +91,21 @@ Open `http://localhost:3000`. The app assumes a single demo user
 
 ## 3. Using the app
 
-1. **Folder management view** — see your trips (each card shows its chosen
+1. **Folder management view** - see your trips (each card shows its chosen
    cover photo, or a placeholder if none has been set yet), or type a name
    (e.g. "Lisbon 2027") and click "Create folder".
-2. **Folder details view** — click a trip card to open it.
+2. **Folder details view** - click a trip card to open it.
    - Click "Edit name" next to the title to rename the trip in place.
    - The "+ Add photos" control accepts **multiple files at once** (select
      several with Ctrl/Shift in the file picker). A progress bar tracks the
      upload, then switches to a "Classifying… with the local AI model" state
      while the backend runs YOLOv8 object detection on each photo.
-   - Each photo can be tagged with **more than one category** — e.g. a
+   - Each photo can be tagged with **more than one category** - e.g. a
      beach concert photo can be both "Scenery" and "Live Performances".
-3. **Gallery & filtering** — use the pill buttons above the gallery
+3. **Gallery & filtering** - use the pill buttons above the gallery
    ("All", "Food", "Scenery", …) to filter by AI-assigned tag; a photo shows
    up under every tag it was assigned. Each photo card has:
-   - A **"☆ Set as cover"** button — promotes that photo to be the album's
+   - A **"☆ Set as cover"** button - promotes that photo to be the album's
      thumbnail on the homepage (shown as "★ Cover photo" / a "★ Cover" badge
      once selected).
    - A **"Delete"** button that removes it from the server (DB row + file)
@@ -129,7 +129,7 @@ Open `http://localhost:3000`. The app assumes a single demo user
 `ai_service.predict_categories` runs **YOLOv8 object detection**
 (`ultralytics`, `yolov8n.pt`) on each photo at `conf=0.25` and translates
 every detected object class into one of our album categories via the
-`_CATEGORY_BY_YOLO_CLASS` map — e.g. `"person"` → `People`, `"pizza"` → `Food`,
+`_CATEGORY_BY_YOLO_CLASS` map - e.g. `"person"` → `People`, `"pizza"` → `Food`,
 `"dog"` → `Animals`, `"wine glass"`/`"cup"`/`"bottle"` → `Drinks`. Categories
 are de-duplicated (preserving detection order) so a photo of a person eating
 pizza next to their dog is tagged `["People", "Food", "Animals"]`, and a photo
@@ -152,11 +152,11 @@ Every upload (and every seeded mock photo) now produces **two files**:
 
 - the original, saved to `backend/uploads/<uuid>.<ext>`, and
 - a ≤400×400 JPEG thumbnail at `quality=85` (typically 30-60KB), saved to
-  `backend/uploads/thumbnails/<uuid>.jpg` — see `backend/app/thumbnails.py`.
+  `backend/uploads/thumbnails/<uuid>.jpg` - see `backend/app/thumbnails.py`.
 
 `PhotoOut` exposes both as `url` (original) and `thumbnail_url` (compressed).
-The gallery grid and folder-card cover art render only `thumbnail_url` — so
-opening an album with dozens of multi-megabyte photos loads near-instantly —
+The gallery grid and folder-card cover art render only `thumbnail_url` - so
+opening an album with dozens of multi-megabyte photos loads near-instantly -
 while clicking a photo opens a **lightbox** (`Lightbox.jsx`) that fetches the
 full-resolution `url`. Every `<img>` in the grid also sets `loading="lazy"` so
 the browser only downloads thumbnails as they scroll into view.
@@ -164,11 +164,11 @@ the browser only downloads thumbnails as they scroll into view.
 ## Security notes
 
 - **SQL injection**: all queries go through SQLAlchemy's ORM with bound
-  parameters — no raw string-formatted SQL anywhere.
+  parameters - no raw string-formatted SQL anywhere.
 - **Upload validation**: file extensions are checked against an allow-list
   (`.jpg`, `.jpeg`, `.png`, `.webp`), uploads are capped at 10 MB, and stored
   files are renamed to random UUIDs (the original filename is never used as a
   path), preventing path traversal and overwrites.
-- **XSS**: the React frontend never uses `dangerouslySetInnerHTML` — all
+- **XSS**: the React frontend never uses `dangerouslySetInnerHTML` - all
   user-supplied strings (folder names, categories, filenames) are rendered as
   text/JSX children or attribute values, which React escapes automatically.

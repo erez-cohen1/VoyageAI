@@ -1,40 +1,117 @@
-import { useState } from "react";
-import FolderList from "./components/FolderList.jsx";
-import FolderView from "./components/FolderView.jsx";
+import { useCallback, useEffect, useState } from "react";
+import { createFolder, deleteFolder, getFolders } from "./api.js";
+import ConfirmDialog from "./components/ConfirmDialog.jsx";
+import Dashboard from "./components/Dashboard.jsx";
+import Gallery from "./components/Gallery.jsx";
 
-// Single demo user for this local boilerplate — replace with real auth later.
+// Single demo user for this local boilerplate - replace with real auth later.
 const DEMO_USER_ID = 1;
 
 export default function App() {
-  const [selectedFolder, setSelectedFolder] = useState(null);
+  const [folders, setFolders] = useState([]);
+  const [route, setRoute] = useState({ view: "dashboard", folder: null });
+  const [pendingTrip, setPendingTrip] = useState(null);
+  const [error, setError] = useState(null);
+
+  const loadFolders = useCallback(() => {
+    return getFolders(DEMO_USER_ID)
+      .then((data) => setFolders(data))
+      .catch((err) => setError(err.message));
+  }, []);
+
+  useEffect(() => {
+    loadFolders();
+  }, [loadFolders]);
+
+  // Scroll resets to top on route change (matches the prototype).
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [route]);
+
+  const openTrip = (folder) => setRoute({ view: "gallery", folder });
+  const goHome = () => {
+    setRoute({ view: "dashboard", folder: null });
+    loadFolders(); // refresh counts/covers after gallery edits
+  };
+
+  async function handleCreate(name) {
+    try {
+      const folder = await createFolder(DEMO_USER_ID, name);
+      setFolders((prev) => [folder, ...prev]);
+      openTrip(folder); // land in the new (empty) album
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function confirmDeleteTrip() {
+    if (!pendingTrip) return;
+    const target = pendingTrip;
+    const previous = folders;
+    setFolders((prev) => prev.filter((f) => f.id !== target.id));
+    setPendingTrip(null);
+    try {
+      await deleteFolder(target.id);
+    } catch (err) {
+      setError(err.message);
+      setFolders(previous); // roll back on failure
+    }
+  }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-neutral-50 via-brand-50/30 to-accent-50/20">
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-        <header className="mb-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <span className="text-4xl">🧳</span>
-            <h1 className="sm:text-4xl">Travel Photo Album</h1>
-          </div>
-          {selectedFolder && (
-            <button
-              className="group inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium text-brand-600 transition hover:bg-brand-50 hover:text-brand-700"
-              onClick={() => setSelectedFolder(null)}
-            >
-              <span className="transition-transform group-hover:-translate-x-0.5">←</span>
-              Back to folders
-            </button>
-          )}
-        </header>
+    <>
+      {route.view === "dashboard" ? (
+        <Dashboard
+          folders={folders}
+          onOpenTrip={openTrip}
+          onHome={goHome}
+          onCreate={handleCreate}
+          onRequestDeleteTrip={(folder) => setPendingTrip(folder)}
+        />
+      ) : (
+        <Gallery folder={route.folder} onBack={goHome} onHome={goHome} onPhotosChanged={loadFolders} />
+      )}
 
-        <main>
-          {selectedFolder ? (
-            <FolderView folder={selectedFolder} />
-          ) : (
-            <FolderList userId={DEMO_USER_ID} onSelectFolder={setSelectedFolder} />
-          )}
-        </main>
-      </div>
-    </div>
+      <ConfirmDialog
+        open={!!pendingTrip}
+        title={pendingTrip ? `Delete “${pendingTrip.name}”?` : ""}
+        body={
+          pendingTrip && pendingTrip.photo_count
+            ? `All ${pendingTrip.photo_count.toLocaleString()} photos in this album will be permanently removed.`
+            : "This album will be permanently removed."
+        }
+        confirmLabel="Delete album"
+        onConfirm={confirmDeleteTrip}
+        onCancel={() => setPendingTrip(null)}
+      />
+
+      {error && (
+        <div
+          style={{
+            position: "fixed",
+            bottom: 20,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 90,
+            background: "#fbeae6",
+            color: "#b03a23",
+            border: "1px solid #f3c9c0",
+            borderRadius: "var(--radius-sm)",
+            boxShadow: "var(--shadow-lg)",
+            padding: "10px 16px",
+            fontSize: 13.5,
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+          }}
+          role="alert"
+        >
+          {error}
+          <button onClick={() => setError(null)} style={{ color: "#b03a23", fontWeight: 700 }} aria-label="Dismiss">
+            ✕
+          </button>
+        </div>
+      )}
+    </>
   );
 }

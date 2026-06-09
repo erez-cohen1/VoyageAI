@@ -1,53 +1,154 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* ============================================================
+   Voyage - global design tokens, resets, keyframes.
+   Editorial / gallery aesthetic: warm cream paper, terracotta
+   accent, serif display over a grotesk sans. (Light mode only -
+   the handoff's committed default; the Tweaks panel is not shipped.)
+   ============================================================ */
 
-@layer base {
-  body {
-    @apply m-0 bg-neutral-50 text-neutral-700 antialiased;
+:root {
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --surface-2: #f4f2ec;
+  --ink: #1c1b19;
+  --ink-soft: #56514a;
+  --ink-mute: #938c80;
+  --border: #e9e3d8;
+  --border-strong: #dcd4c6;
+  --accent: #c2703d;
+  --accent-ink: #ffffff;
+  --accent-tint: color-mix(in srgb, var(--accent) 15%, #ffffff);
+
+  --radius: 18px;
+  --radius-sm: 11px;
+  --radius-xs: 8px;
+
+  --shadow-sm: 0 1px 2px rgba(28, 27, 25, 0.04), 0 1px 3px rgba(28, 27, 25, 0.05);
+  --shadow-md: 0 4px 14px rgba(28, 27, 25, 0.06), 0 2px 6px rgba(28, 27, 25, 0.05);
+  --shadow-lg: 0 18px 40px -12px rgba(28, 27, 25, 0.22), 0 6px 16px -8px rgba(28, 27, 25, 0.16);
+
+  --serif: "Newsreader", Georgia, serif;
+  --sans: "Hanken Grotesk", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --headline: var(--serif);
+
+  /* regular density (committed default) */
+  --tile: 248px;
+  --grid-gap: 22px;
+  --card-min: 300px;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+::selection {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  color: inherit;
+  padding: 0;
+}
+img {
+  display: block;
+  max-width: 100%;
+}
+input {
+  font-family: inherit;
+}
+::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 99px;
+  border: 3px solid var(--bg);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-mute);
+}
+
+/* keyframes */
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
   }
-
-  h1 {
-    @apply font-serif text-3xl font-bold tracking-tight text-neutral-900;
+}
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
   }
-
-  h2 {
-    @apply font-serif text-2xl font-bold tracking-tight text-neutral-900;
+  50% {
+    opacity: 0.55;
   }
-
-  h3 {
-    @apply font-sans text-lg font-semibold text-neutral-900;
+}
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes scan {
+  0% {
+    top: -10%;
+  }
+  100% {
+    top: 110%;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
   }
 }
 
-@layer components {
-  .btn-primary {
-    @apply rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-600 active:scale-[0.98];
-  }
-
-  .btn-secondary {
-    @apply rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-800;
-  }
-
-  .input-base {
-    @apply rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-base text-neutral-900 shadow-sm transition placeholder:text-neutral-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100;
-  }
-
-  .card {
-    @apply rounded-xl border border-neutral-200 bg-white shadow-sm transition-all;
-  }
-
-  .card-hover {
-    @apply hover:-translate-y-1 hover:shadow-md;
-  }
+/* responsive grids */
+.trip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
+  gap: 18px;
 }
-
-@layer utilities {
-  .scrollbar-thin {
-    scrollbar-width: thin;
-  }
-
-  .text-gradient {
-    @apply bg-gradient-to-r from-brand-500 to-brand-600 bg-clip-text text-transparent;
+.photo-grid {
+  column-width: var(--tile);
+  column-gap: var(--grid-gap);
+}
+@media (max-width: 560px) {
+  .trip-grid {
+    grid-template-columns: 1fr;
   }
 }

@@ -22,7 +22,9 @@ class FolderCreate(BaseModel):
 
 
 class FolderUpdate(BaseModel):
-    name: str
+    # Both optional so the same endpoint can rename, set a location, or both.
+    name: Optional[str] = None
+    place: Optional[str] = None
 
 
 class FolderCoverUpdate(BaseModel):
@@ -35,13 +37,24 @@ class FolderOut(BaseModel):
     id: int
     user_id: int
     name: str
+    place: Optional[str] = None
     created_at: datetime
     cover_photo_id: Optional[int] = None
     # Populated by the route handler (not a mapped column) so the frontend can
     # render the cover art without a second round-trip. Deliberately points at
-    # the *thumbnail* — folder cards are rendered in bulk, so there's no
+    # the *thumbnail* - folder cards are rendered in bulk, so there's no
     # reason to ship a full-resolution original just for a 200px-tall card.
     cover_photo_thumbnail_url: Optional[str] = None
+    # Also populated by the route handler (see main._attach_folder_meta): the
+    # dashboard cards show a photo count and the set of AI categories present
+    # in the album, both of which would otherwise force the frontend to fetch
+    # every folder's photos just to render a card.
+    photo_count: int = 0
+    tags: List[str] = []
+    # The trip's date, derived from photo capture metadata (earliest EXIF
+    # `taken_at`, falling back to upload time). None when the album has no
+    # photos yet - the frontend then falls back to the album's `created_at`.
+    trip_date: Optional[datetime] = None
 
 
 class PhotoOut(BaseModel):
@@ -50,7 +63,7 @@ class PhotoOut(BaseModel):
     id: int
     folder_id: int
     # Both populated by the route handler from the mapped `file_path` /
-    # `thumbnail_path` columns (see main._expose_photo_urls) — `url` names the
+    # `thumbnail_path` columns (see main._expose_photo_urls) - `url` names the
     # field for what the frontend actually uses it for: the full-resolution
     # lightbox image, as opposed to the lightweight `thumbnail_url` used in
     # grids and cover art.
@@ -59,7 +72,7 @@ class PhotoOut(BaseModel):
     categories: List[str]
     uploaded_at: datetime
     # When the photo was actually captured (from EXIF); None for images
-    # without capture metadata — see models.Photo.taken_at.
+    # without capture metadata - see models.Photo.taken_at.
     taken_at: Optional[datetime] = None
 
     @field_validator("categories", mode="before")

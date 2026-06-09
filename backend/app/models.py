@@ -22,6 +22,10 @@ class Folder(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     name = Column(String, nullable=False)
+    # Optional free-text location/country for the trip (e.g. "Chile"), shown as
+    # a chip on the album card and editable from the gallery header. Nullable
+    # because a freshly-created album hasn't been given one yet.
+    place = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # Plain (non-FK) reference to a Photo: a real ForeignKey here would create
@@ -44,13 +48,13 @@ class Photo(Base):
     # bulk (galleries, cover art) so the browser never has to fetch the
     # full-resolution original just to render a grid of cards.
     thumbnail_path = Column(String, nullable=False)
-    # Comma-separated list of AI-assigned tags, e.g. "Food,People" — a photo
+    # Comma-separated list of AI-assigned tags, e.g. "Food,People" - a photo
     # can match more than one category (see ai_service.predict_categories).
     categories = Column(String, index=True, nullable=True)
     uploaded_at = Column(DateTime, default=datetime.utcnow)
     # When the photo was actually captured, read from EXIF on upload (see
     # thumbnails.read_taken_at). Null for images without EXIF data (e.g.
-    # screenshots, edited PNGs) — galleries fall back to `uploaded_at` for
+    # screenshots, edited PNGs) - galleries fall back to `uploaded_at` for
     # those when sorting chronologically.
     taken_at = Column(DateTime, nullable=True)
 

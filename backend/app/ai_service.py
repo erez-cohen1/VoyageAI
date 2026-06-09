@@ -1,7 +1,7 @@
 """Local multi-label image tagging using YOLOv8 object detection.
 
 Earlier iterations used CLIP zero-shot classification (whole-image similarity
-against category prompts), which was prone to "scene dominance" — a person
+against category prompts), which was prone to "scene dominance" - a person
 who occupies a small fraction of a sweeping landscape would often score below
 the "People" prompt's threshold simply due to their size in the frame, not
 their absence.
@@ -23,16 +23,16 @@ from ultralytics import YOLO
 
 MODEL_NAME = "yolov8n.pt"
 
-CATEGORIES = ["Food & Drinks", "Animals", "Scenery", "People", "Architecture", "Live Performances"]
+CATEGORIES = ["Food & Drinks", "Animals", "Scenery", "People"]
 
 # Detections below this confidence are treated as noise. 0.25 is Ultralytics'
-# own recommended default — a reasonable precision/recall balance for the
+# own recommended default - a reasonable precision/recall balance for the
 # nano model, which trades some accuracy for speed/size.
 DETECTION_CONFIDENCE = 0.25
 
 # Maps YOLOv8's 80 built-in COCO class names onto our five-to-seven album
 # categories. Each YOLO class names a single physical object, so it can only
-# point at one category here — but a *photo* still ends up multi-tagged
+# point at one category here - but a *photo* still ends up multi-tagged
 # because it typically contains several different detected objects (see
 # predict_categories, which collects categories across every detection).
 _CATEGORY_BY_YOLO_CLASS: dict[str, str] = {
@@ -68,13 +68,13 @@ _CATEGORY_BY_YOLO_CLASS: dict[str, str] = {
 }
 
 # "Scenery" isn't a physical object YOLO can detect, so it can't be driven by
-# a class->category lookup the way the others are — and mapping incidental
+# a class->category lookup the way the others are - and mapping incidental
 # travel gear (backpack, umbrella, ...) onto it, as an earlier version did,
 # just misfires on close-up shots of luggage or a coffee-table umbrella drink.
 #
 # Instead we treat "Scenery" as a *compositional* signal: a landscape,
 # cityscape, or outdoor travel shot is one where the frame is dominated by
-# the place itself rather than by any detected subject — even if a hiker,
+# the place itself rather than by any detected subject - even if a hiker,
 # backpack, or stray dog appears small within it. YOLO already gives us each
 # detection's bounding box "for free", so we sum their areas and compare to
 # the frame area: when detected subjects cover only a sliver of the photo,
@@ -101,12 +101,12 @@ def predict_categories(image_path: str) -> list[str]:
     """Run YOLOv8 object detection on the image at `image_path` and translate
     every detected object class into an album category, de-duplicating as we
     go (so ["People", "Food"] is returned once even if three people and two
-    pizzas are detected). Detection order is preserved — Ultralytics returns
-    boxes sorted by confidence — which keeps results stable and debuggable.
+    pizzas are detected). Detection order is preserved - Ultralytics returns
+    boxes sorted by confidence - which keeps results stable and debuggable.
     Always returns at least one category (a generic "Scenery" fallback) so a
     photo is never left completely untagged.
 
-    "Scenery" is additionally — and primarily — driven by frame composition:
+    "Scenery" is additionally - and primarily - driven by frame composition:
     if the detected subjects only cover a small fraction of the photo (see
     `_SUBJECT_COVERAGE_THRESHOLD`), the place itself is the subject, so we tag
     it "Scenery" regardless of which (small) objects were also detected.
