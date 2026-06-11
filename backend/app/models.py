@@ -51,11 +51,18 @@ class Photo(Base):
     # Comma-separated list of AI-assigned tags, e.g. "Food,People" - a photo
     # can match more than one category (see ai_service.predict_categories).
     categories = Column(String, index=True, nullable=True)
+    # Lifecycle of the (asynchronous) Gemini tagging for this photo:
+    #   "pending" - uploaded, tagging queued/running in a background task
+    #   "done"    - tagging finished, `categories` populated
+    #   "failed"  - tagging errored (left `categories` empty); not retried
+    # New uploads start "pending"; the frontend polls until none are pending.
+    tagging_status = Column(String, nullable=False, default="pending")
     uploaded_at = Column(DateTime, default=datetime.utcnow)
-    # When the photo was actually captured, read from EXIF on upload (see
-    # thumbnails.read_taken_at). Null for images without EXIF data (e.g.
-    # screenshots, edited PNGs) - galleries fall back to `uploaded_at` for
-    # those when sorting chronologically.
+    # When the photo was captured: the EXIF timestamp read on upload (see
+    # thumbnails.read_taken_at), or - for images without EXIF (screenshots,
+    # edited PNGs) - the original file's last-modified time sent by the client.
+    # Null only when neither is available, in which case galleries fall back to
+    # `uploaded_at` when sorting chronologically.
     taken_at = Column(DateTime, nullable=True)
 
     folder = relationship("Folder", back_populates="photos")

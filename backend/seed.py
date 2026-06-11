@@ -31,13 +31,14 @@ DEMO_FOLDER_NAME = "Amsterdam 2026"
 # A flat color per "theme" so the seeded gallery is visually distinguishable
 # without needing real photos. Some entries carry more than one tag to
 # demonstrate multi-label filtering (e.g. a canal-side concert is both
-# "Scenery" and "Live Performances").
+# "Cityscape" and "Performances"). Categories must be drawn from
+# ai_service.CATEGORIES.
 SEED_PHOTOS = [
     {"filename": "sample_1.jpg", "color": (235, 110, 75), "categories": ["Food & Drinks"]},
     {"filename": "sample_2.jpg", "color": (95, 175, 95), "categories": ["Scenery"]},
     {"filename": "sample_3.jpg", "color": (95, 130, 235), "categories": ["People", "Scenery"]},
-    {"filename": "sample_4.jpg", "color": (190, 180, 90), "categories": ["Architecture"]},
-    {"filename": "sample_5.jpg", "color": (190, 95, 190), "categories": ["Live Performances", "People"]},
+    {"filename": "sample_4.jpg", "color": (190, 180, 90), "categories": ["Architecture", "Cityscape"]},
+    {"filename": "sample_5.jpg", "color": (190, 95, 190), "categories": ["Performances", "People"]},
 ]
 
 Base.metadata.create_all(bind=engine)

@@ -1,7 +1,8 @@
 /* ============================================================
-   Voyage - a single gallery photo (masonry tile). Real photos
-   have no stored aspect ratio, so the thumbnail flows at its
-   natural height inside the CSS-columns masonry.
+   Voyage - a single gallery photo tile. Tiles share a fixed
+   aspect ratio so the row-major CSS grid (see .photo-grid) keeps
+   rows aligned and preserves the newest-first ordering; the
+   thumbnail is cropped to fill via object-fit: cover.
    ============================================================ */
 import { useState } from "react";
 import { API_BASE_URL, formatDayMonth } from "../api.js";
@@ -21,8 +22,7 @@ export default function PhotoTile({ photo, isCover, onOpen, onRequestDelete, onS
       onClick={() => onOpen && onOpen(photo)}
       style={{
         margin: 0,
-        breakInside: "avoid",
-        marginBottom: "var(--grid-gap)",
+        aspectRatio: "4 / 5",
         position: "relative",
         borderRadius: "var(--radius-sm)",
         overflow: "hidden",
@@ -40,7 +40,8 @@ export default function PhotoTile({ photo, isCover, onOpen, onRequestDelete, onS
         loading="lazy"
         style={{
           width: "100%",
-          height: "auto",
+          height: "100%",
+          objectFit: "cover",
           display: "block",
           transform: hover ? "scale(1.06)" : "scale(1)",
           transition: "transform .65s cubic-bezier(.2,.7,.3,1)",

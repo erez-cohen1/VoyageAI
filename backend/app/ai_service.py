@@ -1,136 +1,211 @@
-"""Local multi-label image tagging using YOLOv8 object detection.
+"""Travel-photo tagging via Google Gemini (Gemini Flash) through Google AI Studio.
 
-Earlier iterations used CLIP zero-shot classification (whole-image similarity
-against category prompts), which was prone to "scene dominance" - a person
-who occupies a small fraction of a sweeping landscape would often score below
-the "People" prompt's threshold simply due to their size in the frame, not
-their absence.
+History: earlier iterations ran tagging *locally* - first CLIP zero-shot
+classification (whole-image similarity against a few category prompts, which
+suffered from "scene dominance": a small subject in a big landscape scored
+below threshold), then YOLOv8 object detection (only 80 COCO classes, no scene
+awareness), then RAM++ multi-label tagging (accurate but ~3GB of weights that
+pinned RAM and froze low-memory machines, and a keyword fold-down that still
+mislabelled things - e.g. a pair of glasses folding into "People").
 
-YOLOv8 sidesteps this entirely: it detects discrete *objects* in the photo
-(with bounding boxes), so a tiny person in a huge landscape is still a
-detected "person", a wine glass on a table is still a detected "wine glass",
-etc. We then translate each detected object class into one of our album
-categories and de-duplicate, which naturally produces multi-tag results (a
-person eating pizza next to their dog yields ["People", "Food", "Animals"]).
+We now hand the whole image to a vision LLM (Gemini Flash) with a strict prompt
+that asks for the 1-3 *dominant* album categories. The model reasons about the
+core subject of the photo (a wide landscape with a tiny person is Scenery, not
+People; a close-up coffee is Food & Drinks), which is exactly the context the
+keyword approach lacked.
 
-The model is loaded lazily (on first use) and cached as a module global. Its
-weights (~6MB for the "nano"/"n" variant) are downloaded automatically by
-`ultralytics` on first use and cached locally, so every run after that is
-fully offline.
+Cost/latency: before sending, the image is downscaled to <=1024px and re-encoded
+as JPEG (see `_MAX_DIMENSION`), so requests are small and fast regardless of the
+original's resolution. The Gemini free tier allows 1,500 requests/day but only
+15 requests/minute, so callers must pace requests (the upload route tags photos
+in a background task with a fixed delay between calls - see main.py).
+
+The API key is read from the `GEMINI_API_KEY` environment variable (load it from
+`backend/.env`; main.py calls `load_dotenv()` on startup). The client is built
+lazily and cached as a module global behind a lock. Each call performs blocking
+network + Pillow work, so route handlers must invoke `predict_categories` off
+the event loop (the background task already runs in a worker thread).
 """
 
-from ultralytics import YOLO
+from __future__ import annotations
 
-MODEL_NAME = "yolov8n.pt"
+import io
+import os
+import threading
 
-CATEGORIES = ["Food & Drinks", "Animals", "Scenery", "People"]
+from google import genai
+from google.genai import types
+from PIL import Image, ImageOps
 
-# Detections below this confidence are treated as noise. 0.25 is Ultralytics'
-# own recommended default - a reasonable precision/recall balance for the
-# nano model, which trades some accuracy for speed/size.
-DETECTION_CONFIDENCE = 0.25
+# Curated, travel-oriented album categories. This is the AI's exposed label set
+# and also the gallery filter-pill order - it MUST stay in sync with
+# `frontend/src/api.js` (CATEGORIES) and the icon/label maps in
+# `frontend/src/ui.jsx`.
+CATEGORIES = [
+    "Scenery",
+    "Beaches",
+    "Architecture",
+    "Cityscape",
+    "People",
+    "Food & Drinks",
+    "Nightlife",
+    "Performances",
+    "Animals",
+    "Transport",
+]
 
-# Maps YOLOv8's 80 built-in COCO class names onto our five-to-seven album
-# categories. Each YOLO class names a single physical object, so it can only
-# point at one category here - but a *photo* still ends up multi-tagged
-# because it typically contains several different detected objects (see
-# predict_categories, which collects categories across every detection).
-_CATEGORY_BY_YOLO_CLASS: dict[str, str] = {
-    "person": "People",
+# Lower-cased category -> canonical category, for tolerant matching of the
+# model's reply (it may vary case or spacing).
+_CATEGORY_BY_LOWER = {category.lower(): category for category in CATEGORIES}
 
-    "dog": "Animals",
-    "cat": "Animals",
-    "bird": "Animals",
-    "horse": "Animals",
-    "sheep": "Animals",
-    "cow": "Animals",
-    "elephant": "Animals",
-    "bear": "Animals",
-    "zebra": "Animals",
-    "giraffe": "Animals",
-
-    "wine glass": "Food & Drinks",
-    "cup": "Food & Drinks",
-    "bottle": "Food & Drinks",
-
-    "fork": "Food & Drinks",
-    "knife": "Food & Drinks",
-    "spoon": "Food & Drinks",
-    "bowl": "Food & Drinks",
-    "sandwich": "Food & Drinks",
-    "orange": "Food & Drinks",
-    "broccoli": "Food & Drinks",
-    "carrot": "Food & Drinks",
-    "hot dog": "Food & Drinks",
-    "pizza": "Food & Drinks",
-    "donut": "Food & Drinks",
-    "cake": "Food & Drinks",
-}
-
-# "Scenery" isn't a physical object YOLO can detect, so it can't be driven by
-# a class->category lookup the way the others are - and mapping incidental
-# travel gear (backpack, umbrella, ...) onto it, as an earlier version did,
-# just misfires on close-up shots of luggage or a coffee-table umbrella drink.
-#
-# Instead we treat "Scenery" as a *compositional* signal: a landscape,
-# cityscape, or outdoor travel shot is one where the frame is dominated by
-# the place itself rather than by any detected subject - even if a hiker,
-# backpack, or stray dog appears small within it. YOLO already gives us each
-# detection's bounding box "for free", so we sum their areas and compare to
-# the frame area: when detected subjects cover only a sliver of the photo,
-# the *background* is clearly the subject, and we tag it "Scenery" alongside
-# whatever (small) subjects were also found. A photo with no detections at
-# all trivially has zero coverage and is tagged "Scenery" too.
-_SUBJECT_COVERAGE_THRESHOLD = 0.20
-
+# Returned when the model replies but none of its picks map onto a curated
+# category (rare), so a photo is never left completely untagged.
 _FALLBACK_CATEGORY = "Scenery"
 
-_model: YOLO | None = None
+# gemini-2.5-flash is fast, cheap, and its free tier allows 15 RPM /
+# 1,500 RPD (which the upload route paces against). Swap for another Flash
+# model here if needed.
+_GEMINI_MODEL = "gemini-2.5-flash"
+
+# Downscale the longest edge to this before uploading - keeps requests small
+# and fast (and well under any request-size/timeout limits) while leaving more
+# than enough detail for the model to recognise the scene.
+_MAX_DIMENSION = 1024
+_JPEG_QUALITY = 85
+
+# The strict classification prompt. It pins the output to our label set, tells
+# the model to judge by the dominant subject AND look for secondary elements
+# (not incidental details), and asks for a single clean comma-separated line so
+# the reply is trivial to parse.
+_PROMPT = (
+    "You are an expert travel-photo classifier. Look at the photo and decide "
+    "which of these album categories apply to it:\n\n"
+    "Scenery, Beaches, Architecture, Cityscape, People, Food & Drinks, "
+    "Nightlife, Performances, Animals, Transport\n\n"
+    "Rules:\n"
+    "- First identify the MOST dominant category - what the photo is mainly "
+    "ABOUT, not tiny incidental details in it.\n"
+    "  * A wide landscape or coastline with a small person in it is Scenery or "
+    "Beaches, NOT People.\n"
+    "  * Glasses, sunglasses, a reflection, or a face on a sign are NOT "
+    "'People'. Use People only when one or more people are clearly a subject "
+    "(a portrait, group, selfie, or someone prominent in the frame).\n"
+    "  * Use Cityscape for general city/street/skyline views; use Architecture "
+    "for a specific notable building, monument, or landmark.\n"
+    "- THEN actively look for up to two more SECONDARY categories that also "
+    "clearly apply, and include them too. Multi-category photos are common and "
+    "you MUST report all of them - examples:\n"
+    "  * A person standing on a beach -> Beaches, People\n"
+    "  * Food or drinks on a table with a scenic view in the background -> "
+    "Food & Drinks, Scenery (or Cityscape, etc.)\n"
+    "  * A street performer in a city square -> Performances, Cityscape, "
+    "People\n"
+    "  * A plate of food at an outdoor cafe with people visible -> "
+    "Food & Drinks, People\n"
+    "- Only add a secondary category if it is clearly and visibly present in "
+    "the photo - do not guess or pad the list.\n"
+    "- Only use categories from the list above. Never invent new ones.\n\n"
+    "Output format: respond with ONLY the chosen category names, comma-"
+    "separated, ordered from most to least dominant, on a single line, and "
+    "nothing else - no explanation, no punctuation besides the commas. "
+    "Example: Food & Drinks, People"
+)
+
+# Lazily built + cached. The lock guards the one-time construction so concurrent
+# callers don't race to build duplicate clients.
+_client: genai.Client | None = None
+_client_lock = threading.Lock()
 
 
-def _get_model() -> YOLO:
-    global _model
-    if _model is None:
-        # Weights auto-download on first use (cached by ultralytics under its
-        # own settings/cache directory) and run fully offline from then on.
-        _model = YOLO(MODEL_NAME)
-    return _model
+def _get_client() -> genai.Client:
+    global _client
+    if _client is None:
+        with _client_lock:
+            if _client is None:
+                api_key = os.getenv("GEMINI_API_KEY")
+                if not api_key:
+                    raise RuntimeError(
+                        "GEMINI_API_KEY is not set. Add it to backend/.env "
+                        "(get a free key at https://aistudio.google.com/apikey)."
+                    )
+                _client = genai.Client(api_key=api_key)
+    return _client
+
+
+def _optimized_jpeg_bytes(image_path: str) -> bytes:
+    """Open the image, apply EXIF orientation, downscale its longest edge to
+    `_MAX_DIMENSION`, and return JPEG-encoded bytes - the small payload we send
+    to Gemini instead of the multi-MB original. Blocking Pillow work."""
+    with Image.open(image_path) as image:
+        image = ImageOps.exif_transpose(image)
+        image = image.convert("RGB")
+        image.thumbnail((_MAX_DIMENSION, _MAX_DIMENSION))
+        buffer = io.BytesIO()
+        image.save(buffer, "JPEG", quality=_JPEG_QUALITY, optimize=True)
+    return buffer.getvalue()
+
+
+def _match_category(piece: str) -> str | None:
+    """Resolve one comma/newline-separated chunk of the reply to a category.
+    Prefers an exact (case-insensitive) match; otherwise falls back to the first
+    category name that appears as a substring, which tolerates the occasional
+    stray word the model adds (e.g. "Here you go: Cityscape")."""
+    lowered = piece.strip().lower()
+    if not lowered:
+        return None
+    exact = _CATEGORY_BY_LOWER.get(lowered)
+    if exact is not None:
+        return exact
+    for canonical_lower, canonical in _CATEGORY_BY_LOWER.items():
+        if canonical_lower in lowered:
+            return canonical
+    return None
+
+
+def _parse_categories(reply: str) -> list[str]:
+    """Map the model's free-text reply onto our curated categories, *preserving
+    the order it returned them* - the prompt asks for most-dominant first, and
+    the frontend treats `categories[0]` as the photo's primary tag. Splits on
+    commas/newlines, resolves each chunk, de-duplicates, and caps at three.
+    Always returns at least one category (a generic fallback)."""
+    ordered: list[str] = []
+    for piece in reply.replace("\n", ",").split(","):
+        canonical = _match_category(piece)
+        if canonical is not None and canonical not in ordered:
+            ordered.append(canonical)
+
+    return ordered[:3] or [_FALLBACK_CATEGORY]
 
 
 def predict_categories(image_path: str) -> list[str]:
-    """Run YOLOv8 object detection on the image at `image_path` and translate
-    every detected object class into an album category, de-duplicating as we
-    go (so ["People", "Food"] is returned once even if three people and two
-    pizzas are detected). Detection order is preserved - Ultralytics returns
-    boxes sorted by confidence - which keeps results stable and debuggable.
-    Always returns at least one category (a generic "Scenery" fallback) so a
-    photo is never left completely untagged.
+    """Classify the travel photo at `image_path` into 1-3 curated album
+    categories using Gemini Flash. Downscales the image, sends it with a strict
+    prompt, and folds the reply onto `CATEGORIES`. Raises on a hard API/runtime
+    error (the caller marks the photo's tagging as failed); otherwise always
+    returns at least one category so a photo is never left untagged.
 
-    "Scenery" is additionally - and primarily - driven by frame composition:
-    if the detected subjects only cover a small fraction of the photo (see
-    `_SUBJECT_COVERAGE_THRESHOLD`), the place itself is the subject, so we tag
-    it "Scenery" regardless of which (small) objects were also detected.
+    Blocking (network + Pillow) - never call this on the asyncio event loop.
     """
-    model = _get_model()
-    results = model.predict(source=image_path, conf=DETECTION_CONFIDENCE, verbose=False)
+    image_bytes = _optimized_jpeg_bytes(image_path)
+    client = _get_client()
 
-    matches: list[str] = []
-    subject_area = 0.0
-    frame_area = 0.0
-    for result in results:
-        height, width = result.orig_shape
-        frame_area += height * width
-        for box in result.boxes:
-            class_name = result.names[int(box.cls[0])]
-            category = _CATEGORY_BY_YOLO_CLASS.get(class_name)
-            if category and category not in matches:
-                matches.append(category)
+    response = client.models.generate_content(
+        model=_GEMINI_MODEL,
+        contents=[
+            types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
+            _PROMPT,
+        ],
+        config=types.GenerateContentConfig(
+            temperature=0.0,
+            max_output_tokens=100,
+            # gemini-2.5-flash "thinks" before answering by default, and those
+            # thinking tokens are deducted from max_output_tokens - at the
+            # default budget they consumed nearly the whole response, leaving
+            # the actual answer truncated to a single word. This is a plain
+            # classification task, so thinking adds latency/cost with no
+            # benefit; disable it entirely.
+            thinking_config=types.ThinkingConfig(thinking_budget=0),
+        ),
+    )
 
-            x1, y1, x2, y2 = box.xyxy[0]
-            subject_area += float((x2 - x1) * (y2 - y1))
-
-    if frame_area and subject_area / frame_area < _SUBJECT_COVERAGE_THRESHOLD:
-        if _FALLBACK_CATEGORY not in matches:
-            matches.append(_FALLBACK_CATEGORY)
-
-    return matches or [_FALLBACK_CATEGORY]
+    return _parse_categories(response.text or "")

@@ -143,9 +143,14 @@ input {
   grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
   gap: 18px;
 }
+/* Row-major grid: photos flow left-to-right then top-to-bottom, so the
+   newest (the `view` array is newest-first) fill the top row, the next row is
+   older, and so on. A multi-column layout here would flow column-major and
+   scatter the chronological order down each column instead. */
 .photo-grid {
-  column-width: var(--tile);
-  column-gap: var(--grid-gap);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
+  gap: var(--grid-gap);
 }
 @media (max-width: 560px) {
   .trip-grid {

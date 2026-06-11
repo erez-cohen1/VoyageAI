@@ -70,6 +70,10 @@ class PhotoOut(BaseModel):
     url: str
     thumbnail_url: str
     categories: List[str]
+    # "pending" while Gemini tagging runs in the background, then "done" (tags
+    # populated) or "failed". The frontend polls the folder's photos until no
+    # photo is still "pending". See models.Photo.tagging_status.
+    tagging_status: str
     uploaded_at: datetime
     # When the photo was actually captured (from EXIF); None for images
     # without capture metadata - see models.Photo.taken_at.

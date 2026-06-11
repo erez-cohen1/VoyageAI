@@ -3,5 +3,10 @@ uvicorn[standard]
 sqlalchemy
 pydantic[email]
 python-multipart
-ultralytics
 pillow
+python-dotenv
+# Image tagging: Google Gemini (Gemini Flash) via Google AI Studio. The photo
+# is downscaled with Pillow and sent to the Gemini API, which returns the
+# dominant album categories. Set GEMINI_API_KEY (see backend/.env) - get a free
+# key at https://aistudio.google.com/apikey. See app/ai_service.py.
+google-genai

@@ -8,11 +8,13 @@ from PIL import ExifTags, Image, ImageOps
 # Format used by EXIF "DateTimeOriginal" / "DateTime" tags, e.g. "2026:06:08 14:30:00".
 EXIF_DATETIME_FORMAT = "%Y:%m:%d %H:%M:%S"
 
-# Galleries and cover art render dozens of photos at once - a 400x400 JPEG at
-# quality 85 lands around ~30-60KB, versus multi-MB originals, so the grid
-# loads near-instantly and only the single photo a user opens in the lightbox
-# costs a full-resolution fetch.
-THUMBNAIL_MAX_SIZE = (400, 400)
+# Galleries and cover art render dozens of photos at once, but the grid tiles
+# are cover-cropped and shown on high-DPI/retina displays, so a 400px source
+# visibly upscales (soft/blurry). A 1024px JPEG at quality 85 lands around
+# ~120-220KB - still a fraction of the multi-MB originals, so the grid stays
+# fast - while staying crisp at ~2-3x the tile's CSS size. The lightbox still
+# fetches the full-resolution original.
+THUMBNAIL_MAX_SIZE = (1024, 1024)
 THUMBNAIL_QUALITY = 85
 
 

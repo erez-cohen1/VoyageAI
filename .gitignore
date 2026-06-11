@@ -4,11 +4,15 @@ __pycache__/
 .venv/
 venv/
 
+# Secrets - the Gemini API key lives here, never commit it
+.env
+backend/.env
+
 # Database & uploaded media (local dev artifacts)
 backend/travel_app.db
 backend/uploads/
 
-# Hugging Face / torch model cache
+# Misc local caches
 .cache/
 
 # Node / frontend

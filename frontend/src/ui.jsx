@@ -142,22 +142,68 @@ export const Icons = {
   star: (p) => (
     <Ic {...p} d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8L12 3.5z" />
   ),
+  beaches: (p) => (
+    <Ic {...p}>
+      <circle cx="17" cy="7" r="2.4" />
+      <path d="M3.5 14c2-1.6 3.5 1 5.5 0s3.5-1.6 5.5 0 3.5 1 5.5 0" />
+      <path d="M3.5 18.5c2-1.6 3.5 1 5.5 0s3.5-1.6 5.5 0 3.5 1 5.5 0" />
+    </Ic>
+  ),
+  architecture: (p) => (
+    <Ic {...p}>
+      <path d="M4 9l8-5 8 5" />
+      <path d="M5.5 9v9M9.5 9v9M14.5 9v9M18.5 9v9" />
+      <path d="M3.5 18.5h17" />
+    </Ic>
+  ),
+  cityscape: (p) => (
+    <Ic {...p}>
+      <rect x="3.5" y="10" width="5" height="10.5" rx="1" />
+      <rect x="9.5" y="4.5" width="5" height="16" rx="1" />
+      <rect x="15.5" y="8" width="5" height="12.5" rx="1" />
+      <path d="M3 20.5h18" />
+    </Ic>
+  ),
+  nightlife: (p) => (
+    <Ic {...p}>
+      <path d="M20 14.6A7.5 7.5 0 1 1 11 5a6 6 0 0 0 9 9.6z" />
+      <path d="M17.8 3.8l.5 1.5 1.5.5-1.5.5-.5 1.5-.5-1.5-1.5-.5 1.5-.5z" sw="1.1" />
+    </Ic>
+  ),
+  performances: (p) => (
+    <Ic {...p}>
+      <path d="M9 18V6l10-2v12" />
+      <circle cx="6.5" cy="18" r="2.5" />
+      <circle cx="16.5" cy="16" r="2.5" />
+    </Ic>
+  ),
+  transport: (p) => (
+    <Ic {...p}>
+      <path d="M4 13l1.8-4.2A2 2 0 0 1 7.6 7.5h8.8a2 2 0 0 1 1.8 1.3L20 13" />
+      <path d="M3.5 13h17v4a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1v-4z" />
+      <circle cx="7.5" cy="18" r="1.6" />
+      <circle cx="16.5" cy="18" r="1.6" />
+    </Ic>
+  ),
 };
 
 /* Category data keys are the backend's full label set (ai_service.CATEGORIES).
    The labels are already display-ready, so CAT_LABEL is mostly identity. */
 export const CAT_ICON = {
   Scenery: Icons.scenery,
+  Beaches: Icons.beaches,
+  Architecture: Icons.architecture,
+  Cityscape: Icons.cityscape,
   People: Icons.people,
   "Food & Drinks": Icons.food,
+  Nightlife: Icons.nightlife,
+  Performances: Icons.performances,
   Animals: Icons.animals,
+  Transport: Icons.transport,
 };
-export const CAT_LABEL = {
-  Scenery: "Scenery",
-  People: "People",
-  "Food & Drinks": "Food & Drinks",
-  Animals: "Animals",
-};
+// Labels are already display-ready, so this is identity; catLabel falls back
+// to the key itself for anything not listed here.
+export const CAT_LABEL = {};
 export const catLabel = (c) => CAT_LABEL[c] || c;
 
 /* ---------- Button ---------- */

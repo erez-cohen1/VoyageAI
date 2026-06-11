@@ -1,8 +1,20 @@
 export const API_BASE_URL = "http://localhost:8000";
 
-// Mirrors ai_service.CATEGORIES on the backend (the AI's label set). The
-// dashboard/gallery render an icon + display name per category - see ui.jsx.
-export const CATEGORIES = ["Scenery", "People", "Food & Drinks", "Animals"];
+// Mirrors ai_service.CATEGORIES on the backend (the AI's label set) - keep the
+// order in sync. The dashboard/gallery render an icon + display name per
+// category - see ui.jsx (CAT_ICON / CAT_LABEL).
+export const CATEGORIES = [
+  "Scenery",
+  "Beaches",
+  "Architecture",
+  "Cityscape",
+  "People",
+  "Food & Drinks",
+  "Nightlife",
+  "Performances",
+  "Animals",
+  "Transport",
+];
 
 /** "Nov 2025" - used for trip/album dates (from a folder's created_at). */
 export function formatMonthYear(iso) {
@@ -76,7 +88,13 @@ export const deletePhoto = (photoId) => request(`/photos/${photoId}`, { method: 
 export function uploadPhotos(folderId, files, onProgress) {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
-    Array.from(files).forEach((file) => formData.append("files", file));
+    // Send each file plus its original last-modified time (positionally
+    // aligned), so the backend can use it as the capture-date fallback for
+    // images that have no EXIF timestamp (see /upload in backend/app/main.py).
+    Array.from(files).forEach((file) => {
+      formData.append("files", file);
+      formData.append("file_mtimes", String(file.lastModified || 0));
+    });
 
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_BASE_URL}/upload/${folderId}`);

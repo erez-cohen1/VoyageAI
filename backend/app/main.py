@@ -1,8 +1,11 @@
 import os
+import time
 import uuid
+from datetime import datetime
 from typing import Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from dotenv import load_dotenv
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -11,8 +14,11 @@ from sqlalchemy.orm import Session
 
 from . import models, schemas
 from .ai_service import CATEGORIES, predict_categories
-from .database import Base, engine, get_db
+from .database import Base, SessionLocal, engine, get_db
 from .thumbnails import read_taken_at, save_thumbnail
+
+# Load backend/.env so GEMINI_API_KEY (read lazily in ai_service) is available.
+load_dotenv()
 
 Base.metadata.create_all(bind=engine)
 
@@ -23,10 +29,18 @@ def _ensure_columns() -> None:
     creates missing *tables*, never new columns on an existing one.
     """
     inspector = inspect(engine)
-    existing = {col["name"] for col in inspector.get_columns("folders")}
-    if "place" not in existing:
+    folder_cols = {col["name"] for col in inspector.get_columns("folders")}
+    if "place" not in folder_cols:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE folders ADD COLUMN place VARCHAR"))
+
+    # Photos that predate async tagging are already tagged, so backfill them as
+    # "done" rather than the model's "pending" default (new uploads still start
+    # "pending" via the ORM column default).
+    photo_cols = {col["name"] for col in inspector.get_columns("photos")}
+    if "tagging_status" not in photo_cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE photos ADD COLUMN tagging_status VARCHAR DEFAULT 'done'"))
 
 
 _ensure_columns()
@@ -44,14 +58,16 @@ MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 PHOTO_SORTS = {"taken_asc", "taken_desc"}
 DEFAULT_PHOTO_SORT = "taken_desc"
 
+# Seconds to wait between consecutive Gemini calls in the background tagging
+# task. The free tier allows 15 requests/minute; 4s/photo caps us at 15/min
+# with margin, so a bulk upload of any size stays under the rate limit.
+SECONDS_BETWEEN_TAGGING_CALLS = 4
+
 app = FastAPI(title="Travel Photo Album API")
 
-# Pre-warm YOLOv8 on startup so first photo upload isn't slow
-@app.on_event("startup")
-def _warmup():
-    from .ai_service import _get_model
-    _get_model()
-
+# Photos are tagged asynchronously by Gemini Flash in a background task after
+# the upload response is returned (see upload_photos / _tag_photos_task), so the
+# request path never blocks on the network and the server boots instantly.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000"],
@@ -276,17 +292,62 @@ def delete_folder(folder_id: int, db: Session = Depends(get_db)):
 # Photos
 # --------------------------------------------------------------------------
 
+def _tag_photos_task(photo_ids: list[int]) -> None:
+    """Background task: tag the just-uploaded photos with Gemini, one at a time,
+    pacing requests to stay under the API's per-minute rate limit.
+
+    Runs after the upload response has already been returned, so it can take as
+    long as it needs. It opens its own DB session (the request-scoped one is
+    closed once the response is sent) and commits after each photo, so the
+    frontend - which polls the folder's photos - sees tags appear incrementally.
+    Per-photo failures are isolated: one bad image marks only itself "failed".
+    """
+    db = SessionLocal()
+    try:
+        for index, photo_id in enumerate(photo_ids):
+            # Space out calls (skip the wait before the very first one) so a
+            # large batch never exceeds the Gemini free-tier 15 requests/minute.
+            if index > 0:
+                time.sleep(SECONDS_BETWEEN_TAGGING_CALLS)
+
+            photo = db.query(models.Photo).filter(models.Photo.id == photo_id).first()
+            if photo is None:
+                continue  # deleted before we got to it
+
+            original_path = os.path.join(UPLOAD_DIR, os.path.basename(photo.file_path))
+            try:
+                categories = predict_categories(original_path)
+                photo.categories = ",".join(categories)
+                photo.tagging_status = "done"
+            except Exception:
+                # Tagging is best-effort: a network/API hiccup on one photo
+                # leaves it untagged ("failed") but never blocks the rest.
+                photo.tagging_status = "failed"
+            db.commit()
+    finally:
+        db.close()
+
+
 @app.post("/upload/{folder_id}", response_model=list[schemas.PhotoOut])
 async def upload_photos(
     folder_id: int,
+    background_tasks: BackgroundTasks,
     files: list[UploadFile] = File(...),
+    # Each file's original last-modified time (epoch milliseconds, from the
+    # browser's `File.lastModified`), positionally aligned with `files`. Used
+    # as the capture-date fallback for images that carry no EXIF timestamp, so
+    # screenshots/edited photos sort by their real file date instead of jumping
+    # to "now". Optional - older clients may omit it.
+    file_mtimes: list[int] = Form(default=[]),
     db: Session = Depends(get_db),
 ):
     """Accepts one or many files in a single multipart request (the frontend's
-    file picker uses the `multiple` attribute). Each file is validated, saved
-    to disk, and tagged by the local YOLOv8 object-detection model - sequentially, but off
-    the asyncio event loop via `run_in_threadpool` so a large batch doesn't
-    block other requests while it's being processed.
+    file picker uses the `multiple` attribute). Each file is validated, saved to
+    disk with its thumbnail, and recorded in the DB as `tagging_status="pending"`
+    - then the response returns immediately. The actual Gemini classification
+    runs afterwards in a background task (`_tag_photos_task`), rate-limited so
+    even a 50-photo bulk upload stays under the API's per-minute ceiling. The
+    frontend polls the folder's photos until none are still "pending".
     """
     folder = _get_folder_or_404(db, folder_id)
 
@@ -299,7 +360,7 @@ async def upload_photos(
         _validate_extension(upload.filename)
 
     saved_photos: list[models.Photo] = []
-    for upload in files:
+    for i, upload in enumerate(files):
         extension = os.path.splitext(upload.filename or "")[1].lower()
         contents = await upload.read()
         if len(contents) > MAX_FILE_SIZE_BYTES:
@@ -323,23 +384,23 @@ async def upload_photos(
         # from the original so there's no collision risk either way.
         thumbnail_url = await run_in_threadpool(_save_thumbnail_and_get_url, disk_path, f"{stem}.jpg")
 
-        try:
-            categories = await run_in_threadpool(predict_categories, disk_path)
-        except Exception:
-            # Classification is best-effort - a model/runtime hiccup shouldn't
-            # block the upload. The photo is saved as "Uncategorized".
-            categories = []
-
-        # EXIF lookup is best-effort too - images without capture metadata
-        # (screenshots, edited PNGs) simply fall back to `uploaded_at` for
-        # chronological sorting (see _photo_order_clause).
+        # Capture date for chronological ordering (see _photo_order_clause).
+        # Prefer the EXIF timestamp; for images without one (screenshots, edited
+        # PNGs) fall back to the original file's last-modified time supplied by
+        # the client, which tracks the real photo date far better than upload
+        # time. Only if neither is available does sorting fall back to
+        # `uploaded_at`.
         taken_at = await run_in_threadpool(read_taken_at, disk_path)
+        if taken_at is None and i < len(file_mtimes) and file_mtimes[i] > 0:
+            taken_at = datetime.fromtimestamp(file_mtimes[i] / 1000)
 
+        # Tags are filled in later by the background task; start empty/pending.
         photo = models.Photo(
             folder_id=folder_id,
             file_path=f"/uploads/{stored_filename}",
             thumbnail_path=thumbnail_url,
-            categories=",".join(categories),
+            categories="",
+            tagging_status="pending",
             taken_at=taken_at,
         )
         db.add(photo)
@@ -348,6 +409,12 @@ async def upload_photos(
     db.commit()
     for photo in saved_photos:
         db.refresh(photo)
+
+    # Queue Gemini tagging to run after this response is sent. IDs (not ORM
+    # instances) are handed off because this request's session closes once we
+    # return; the task opens its own session.
+    background_tasks.add_task(_tag_photos_task, [photo.id for photo in saved_photos])
+
     return _expose_photo_urls(saved_photos)
 
 
@@ -373,8 +440,9 @@ def get_folder_photos(
                 status_code=400,
                 detail=f"Invalid category. Choose from: {', '.join(CATEGORIES)}",
             )
-        # Match the tag as a whole comma-separated element - substring
-        # matching alone would let "People" match "Live Performances".
+        # Match the tag as a whole comma-separated element - a naive substring
+        # match would let a short category leak into a longer stored tag (and
+        # would also match a category name that happened to appear mid-string).
         query = query.filter(
             (models.Photo.categories == category)
             | models.Photo.categories.like(f"{category},%")

@@ -4,16 +4,11 @@
    ============================================================ */
 import { Icons } from "../ui.jsx";
 
-const SKELETON_ASPECTS = ["3 / 4", "4 / 3", "1 / 1", "4 / 5"];
-
 export function SkeletonTile({ index = 0, scanning = true }) {
-  const aspect = SKELETON_ASPECTS[index % SKELETON_ASPECTS.length];
   const delay = (index % 5) * 0.12;
   return (
     <div
       style={{
-        breakInside: "avoid",
-        marginBottom: "var(--grid-gap)",
         borderRadius: "var(--radius-sm)",
         overflow: "hidden",
         position: "relative",
@@ -23,7 +18,9 @@ export function SkeletonTile({ index = 0, scanning = true }) {
     >
       <div
         style={{
-          aspectRatio: aspect,
+          // Matches PhotoTile's aspect ratio so skeletons align with real
+          // tiles in the row-major .photo-grid.
+          aspectRatio: "4 / 5",
           position: "relative",
           overflow: "hidden",
           animation: "pulse-soft 1.8s ease-in-out infinite",

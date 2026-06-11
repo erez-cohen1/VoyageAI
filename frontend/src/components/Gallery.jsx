@@ -15,6 +15,14 @@ import TopBar from "./TopBar.jsx";
 
 const ACCEPTED_TYPES = ".jpg,.jpeg,.png,.webp";
 
+// Capture time used for chronological ordering: EXIF `taken_at` when present,
+// otherwise upload time - mirrors the backend's coalesce(taken_at, uploaded_at).
+const photoTime = (p) => new Date(p.taken_at || p.uploaded_at).getTime();
+
+// Newest capture first, matching the backend's "taken_desc" order. "Oldest" is
+// a client-side reverse of this, so `photos` must always be kept in this order.
+const byCaptureDesc = (a, b) => photoTime(b) - photoTime(a);
+
 function SortToggle({ sortNew, onToggle }) {
   const [hover, setHover] = useState(false);
   return (
@@ -111,11 +119,18 @@ export default function Gallery({ folder, onBack, onHome, onPhotosChanged }) {
   const [editingPlace, setEditingPlace] = useState(false);
   const [placeDraft, setPlaceDraft] = useState(folder.place || "");
   const headerInputRef = useRef(null);
+  // Bumped whenever the album changes so an in-flight upload/tagging poll for
+  // the previous album bails out instead of writing its photos into this view.
+  const pollRef = useRef(0);
 
   useEffect(() => {
     setCurrentFolder(folder);
     setPlaceDraft(folder.place || "");
     setEditingPlace(false);
+    // Invalidate any running poll from the previous album and clear its UI.
+    pollRef.current += 1;
+    setProcessing(null);
+    setSkelCount(0);
   }, [folder]);
 
   const coverPhotoId = currentFolder.cover_photo_id;
@@ -171,8 +186,11 @@ export default function Gallery({ folder, onBack, onHome, onPhotosChanged }) {
     return v;
   }, [photos, cat, sortNew]);
 
-  // Real upload + on-device tagging, preserving the skeleton/banner UX: push N
-  // skeletons + a progress banner, then reveal the tagged photos on response.
+  // Real upload + async Gemini tagging. The backend saves files instantly and
+  // returns the new photos as "pending"; it then tags them in a rate-limited
+  // background task. So: show skeletons during the byte upload, reveal the (yet
+  // untagged) photos as soon as it returns, then poll the folder until every
+  // photo in the batch has finished tagging - the banner tracks that progress.
   const runUpload = useCallback(
     async (files) => {
       if (!files || files.length === 0 || processing) return;
@@ -180,22 +198,45 @@ export default function Gallery({ folder, onBack, onHome, onPhotosChanged }) {
       setError(null);
       setSkelCount(total);
       setProcessing({ done: 0, total });
+      const session = pollRef.current;
 
       try {
-        const created = await uploadPhotos(folder.id, files, (percent) => {
-          setProcessing((prev) => (prev ? { ...prev, done: Math.min(total, Math.round((percent / 100) * total)) } : prev));
+        const created = await uploadPhotos(folder.id, files);
+        if (pollRef.current !== session) return; // album switched mid-upload
+        // Reveal the new (pending) tiles in their chronological slot and drop
+        // the skeletons; tags will stream in via the poll below.
+        setPhotos((prev) => {
+          const have = new Set(prev.map((p) => p.id));
+          return [...prev, ...created.filter((p) => !have.has(p.id))].sort(byCaptureDesc);
         });
-        setProcessing({ done: total, total });
-        setPhotos((prev) => [...created, ...prev]);
+        setSkelCount(0);
         onPhotosChanged && onPhotosChanged();
+
+        // Poll until the background task finishes tagging this batch. "pending"
+        // is the only non-terminal state ("done"/"failed" both end the wait); a
+        // poll cap guards against a photo that never resolves.
+        const batchIds = new Set(created.map((p) => p.id));
+        const maxPolls = Math.max(40, total * 8);
+        for (let attempt = 0; attempt < maxPolls; attempt++) {
+          const fresh = await getPhotos(folder.id, null, "taken_desc");
+          if (pollRef.current !== session) return; // album switched mid-poll
+          setPhotos(fresh);
+          const batch = fresh.filter((p) => batchIds.has(p.id));
+          const tagged = batch.filter((p) => p.tagging_status !== "pending").length;
+          setProcessing({ done: tagged, total: batch.length || total });
+          if (batch.length > 0 && tagged >= batch.length) break;
+          await new Promise((resolve) => setTimeout(resolve, 3500));
+        }
       } catch (err) {
-        setError(err.message);
+        if (pollRef.current === session) setError(err.message);
       } finally {
         // brief beat so the full progress bar is visible before it clears
-        setTimeout(() => {
-          setProcessing(null);
-          setSkelCount(0);
-        }, 400);
+        if (pollRef.current === session) {
+          setTimeout(() => {
+            setProcessing(null);
+            setSkelCount(0);
+          }, 400);
+        }
       }
     },
     [folder.id, processing, onPhotosChanged]
