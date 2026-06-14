@@ -5,8 +5,9 @@ pydantic[email]
 python-multipart
 pillow
 python-dotenv
-# Image tagging: Google Gemini (Gemini Flash) via Google AI Studio. The photo
-# is downscaled with Pillow and sent to the Gemini API, which returns the
-# dominant album categories. Set GEMINI_API_KEY (see backend/.env) - get a free
-# key at https://aistudio.google.com/apikey. See app/ai_service.py.
-google-genai
+# Image tagging: Groq (Llama 4 Scout vision) via the Groq API. The photo is
+# downscaled with Pillow and sent to Groq, which returns the dominant album
+# categories. Set GROQ_API_KEY (see backend/.env) - get a free key (no credit
+# card; 1,000 req/day, 30 req/min) at https://console.groq.com/keys. See
+# app/ai_service.py.
+groq

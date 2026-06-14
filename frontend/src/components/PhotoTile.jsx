@@ -71,6 +71,31 @@ export default function PhotoTile({ photo, isCover, onOpen, onRequestDelete, onS
           COVER
         </span>
       )}
+      {photo.tagging_status === "rate_limited" && !primary && !hover && (
+        <span
+          title="The daily AI tagging limit was reached - this photo will be tagged automatically once it resets."
+          style={{
+            position: "absolute",
+            top: 10,
+            right: 10,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 5,
+            padding: "3px 9px",
+            borderRadius: 99,
+            fontSize: 10.5,
+            fontWeight: 600,
+            fontFamily: "var(--mono)",
+            letterSpacing: ".02em",
+            color: "var(--ink)",
+            background: "rgba(255,255,255,.9)",
+            backdropFilter: "blur(8px)",
+          }}
+        >
+          <Icons.calendar size={11} />
+          QUEUED
+        </span>
+      )}
       <figcaption
         style={{
           position: "absolute",

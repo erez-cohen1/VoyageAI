@@ -51,11 +51,16 @@ class Photo(Base):
     # Comma-separated list of AI-assigned tags, e.g. "Food,People" - a photo
     # can match more than one category (see ai_service.predict_categories).
     categories = Column(String, index=True, nullable=True)
-    # Lifecycle of the (asynchronous) Gemini tagging for this photo:
-    #   "pending" - uploaded, tagging queued/running in a background task
-    #   "done"    - tagging finished, `categories` populated
-    #   "failed"  - tagging errored (left `categories` empty); not retried
-    # New uploads start "pending"; the frontend polls until none are pending.
+    # Lifecycle of the (asynchronous) Groq tagging for this photo:
+    #   "pending"      - uploaded, tagging queued/running in a background task
+    #   "done"         - tagging finished, `categories` populated
+    #   "failed"       - tagging errored (network/API hiccup; `categories` empty)
+    #   "rate_limited" - skipped/deferred because the Groq quota was exhausted
+    #                    (`categories` empty); shows a "Queued" badge in the UI
+    # New uploads start "pending"; the frontend polls until none are pending. Any
+    # photo left not-"done" by a transient error is picked up and retried by the
+    # next upload's background task (see main._tagging_queue), so nothing is
+    # permanently stranded by a passing failure.
     tagging_status = Column(String, nullable=False, default="pending")
     uploaded_at = Column(DateTime, default=datetime.utcnow)
     # When the photo was captured: the EXIF timestamp read on upload (see

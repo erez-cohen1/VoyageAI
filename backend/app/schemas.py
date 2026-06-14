@@ -70,7 +70,7 @@ class PhotoOut(BaseModel):
     url: str
     thumbnail_url: str
     categories: List[str]
-    # "pending" while Gemini tagging runs in the background, then "done" (tags
+    # "pending" while Groq tagging runs in the background, then "done" (tags
     # populated) or "failed". The frontend polls the folder's photos until no
     # photo is still "pending". See models.Photo.tagging_status.
     tagging_status: str

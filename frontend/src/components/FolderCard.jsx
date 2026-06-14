@@ -4,7 +4,7 @@
    ============================================================ */
 import { useEffect, useRef, useState } from "react";
 import { API_BASE_URL, formatMonthYear } from "../api.js";
-import { CatTag, Icons } from "../ui.jsx";
+import { Icons } from "../ui.jsx";
 
 function CountBadge({ count }) {
   if (!count) {
@@ -48,7 +48,6 @@ function CoverFallback({ empty }) {
 
 function CardEditorial({ folder, onOpen, hover, bind }) {
   const cover = folder.cover_photo_thumbnail_url;
-  const tags = folder.tags || [];
   // The trip date comes from photo metadata (FolderOut.trip_date); fall back to
   // the album's creation date for empty albums that have no photos to date.
   const date = formatMonthYear(folder.trip_date || folder.created_at);
@@ -159,13 +158,6 @@ function CardEditorial({ folder, onOpen, hover, bind }) {
           <span style={{ width: 3, height: 3, borderRadius: 99, background: "var(--border-strong)" }} />
           <CountBadge count={folder.photo_count} />
         </div>
-        {tags.length > 0 && (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 14 }}>
-            {tags.map((t) => (
-              <CatTag key={t} cat={t} />
-            ))}
-          </div>
-        )}
       </div>
     </article>
   );

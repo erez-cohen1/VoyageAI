@@ -113,6 +113,7 @@ export default function Gallery({ folder, onBack, onHome, onPhotosChanged }) {
   const [sortNew, setSortNew] = useState(true);
   const [cat, setCat] = useState("All");
   const [processing, setProcessing] = useState(null); // { done, total } | null
+  const [notice, setNotice] = useState(null);
   const [skelCount, setSkelCount] = useState(0);
   const [lbIndex, setLbIndex] = useState(null);
   const [pendingPhoto, setPendingPhoto] = useState(null);
@@ -130,6 +131,7 @@ export default function Gallery({ folder, onBack, onHome, onPhotosChanged }) {
     // Invalidate any running poll from the previous album and clear its UI.
     pollRef.current += 1;
     setProcessing(null);
+    setNotice(null);
     setSkelCount(0);
   }, [folder]);
 
@@ -196,6 +198,7 @@ export default function Gallery({ folder, onBack, onHome, onPhotosChanged }) {
       if (!files || files.length === 0 || processing) return;
       const total = files.length;
       setError(null);
+      setNotice(null);
       setSkelCount(total);
       setProcessing({ done: 0, total });
       const session = pollRef.current;
@@ -217,15 +220,27 @@ export default function Gallery({ folder, onBack, onHome, onPhotosChanged }) {
         // poll cap guards against a photo that never resolves.
         const batchIds = new Set(created.map((p) => p.id));
         const maxPolls = Math.max(40, total * 8);
+        let finalBatch = [];
         for (let attempt = 0; attempt < maxPolls; attempt++) {
           const fresh = await getPhotos(folder.id, null, "taken_desc");
           if (pollRef.current !== session) return; // album switched mid-poll
           setPhotos(fresh);
           const batch = fresh.filter((p) => batchIds.has(p.id));
+          finalBatch = batch;
           const tagged = batch.filter((p) => p.tagging_status !== "pending").length;
           setProcessing({ done: tagged, total: batch.length || total });
           if (batch.length > 0 && tagged >= batch.length) break;
           await new Promise((resolve) => setTimeout(resolve, 3500));
+        }
+
+        // If the daily Gemini quota ran out mid-batch, the backend leaves the
+        // rest "rate_limited" rather than failed - let the user know they'll be
+        // tagged automatically later instead of looking broken.
+        const queued = finalBatch.filter((p) => p.tagging_status === "rate_limited").length;
+        if (queued > 0) {
+          setNotice(
+            `Daily AI tagging limit reached - ${queued} photo${queued === 1 ? "" : "s"} will be tagged automatically once your quota resets.`
+          );
         }
       } catch (err) {
         if (pollRef.current === session) setError(err.message);
@@ -391,6 +406,26 @@ export default function Gallery({ folder, onBack, onHome, onPhotosChanged }) {
             }}
           >
             {error}
+          </p>
+        )}
+
+        {notice && (
+          <p
+            style={{
+              margin: "16px 0 0",
+              display: "flex",
+              alignItems: "center",
+              gap: 9,
+              borderRadius: "var(--radius-sm)",
+              border: "1px solid var(--border)",
+              background: "var(--surface-2)",
+              color: "var(--ink-soft)",
+              padding: "10px 14px",
+              fontSize: 13.5,
+            }}
+          >
+            <Icons.calendar size={16} />
+            {notice}
           </p>
         )}
 

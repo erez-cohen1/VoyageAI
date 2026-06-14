@@ -9,15 +9,17 @@ from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from groq import RateLimitError
 from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session
 
 from . import models, schemas
 from .ai_service import CATEGORIES, predict_categories
 from .database import Base, SessionLocal, engine, get_db
-from .thumbnails import read_taken_at, save_thumbnail
+from .rate_limiter import groq_rpm_limiter, is_daily_quota_exhausted, mark_daily_quota_exhausted
+from .thumbnails import compress_original, read_taken_at_from_bytes, save_thumbnail
 
-# Load backend/.env so GEMINI_API_KEY (read lazily in ai_service) is available.
+# Load backend/.env so GROQ_API_KEY (read lazily in ai_service) is available.
 load_dotenv()
 
 Base.metadata.create_all(bind=engine)
@@ -51,21 +53,18 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(THUMBNAIL_DIR, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
-MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+# Accept high-res phone photos; the original is re-encoded to a compact JPEG on
+# upload (see compress_original), so this only bounds the raw upload payload.
+MAX_FILE_SIZE_BYTES = 30 * 1024 * 1024  # 30 MB
 
 # Gallery ordering options: by EXIF capture time (falling back to upload time
 # for photos without it - see _photo_sort_column), oldest or newest first.
 PHOTO_SORTS = {"taken_asc", "taken_desc"}
 DEFAULT_PHOTO_SORT = "taken_desc"
 
-# Seconds to wait between consecutive Gemini calls in the background tagging
-# task. The free tier allows 15 requests/minute; 4s/photo caps us at 15/min
-# with margin, so a bulk upload of any size stays under the rate limit.
-SECONDS_BETWEEN_TAGGING_CALLS = 4
-
 app = FastAPI(title="Travel Photo Album API")
 
-# Photos are tagged asynchronously by Gemini Flash in a background task after
+# Photos are tagged asynchronously by Groq (Llama 4 Scout) in a background task after
 # the upload response is returned (see upload_photos / _tag_photos_task), so the
 # request path never blocks on the network and the server boots instantly.
 app.add_middleware(
@@ -292,36 +291,112 @@ def delete_folder(folder_id: int, db: Session = Depends(get_db)):
 # Photos
 # --------------------------------------------------------------------------
 
+def _is_daily_quota_error(exc: RateLimitError) -> bool:
+    """True if a 429 is the per-*day* request cap (RPD), as opposed to the
+    per-minute caps (RPM/TPM) `groq_rpm_limiter` already paces against. Groq's
+    error message names the limit, e.g. "...on requests per day (RPD): Limit
+    1000...", so we sniff the message text."""
+    message = str(getattr(exc, "message", "") or exc).lower()
+    return "per day" in message or "rpd" in message
+
+
+def _retry_delay_seconds(exc: RateLimitError, default: float = 60.0) -> float:
+    """Read the `retry-after` header (seconds) Groq sends on a 429, falling back
+    to `default` if it's absent or in an unexpected format."""
+    response = getattr(exc, "response", None)
+    retry_after = response.headers.get("retry-after") if response is not None else None
+    if retry_after:
+        try:
+            return float(retry_after)
+        except ValueError:
+            pass
+    return default
+
+
+def _mark_rate_limited(db: Session, photo_ids: list[int]) -> None:
+    """Mark these not-yet-tagged photos "rate_limited" - the next time a batch is
+    tagged after today's quota resets, they'll be retried automatically."""
+    if not photo_ids:
+        return
+    db.query(models.Photo).filter(models.Photo.id.in_(photo_ids)).update(
+        {"tagging_status": "rate_limited"}, synchronize_session=False
+    )
+    db.commit()
+
+
+def _tagging_queue(db: Session, priority_ids: list[int]) -> list[int]:
+    """Photo IDs to tag this run: the just-uploaded batch first, then every other
+    photo that still isn't "done" - stuck "pending" (a previous task crashed),
+    transient "failed" (a network/API hiccup), or "rate_limited" (an earlier day's
+    quota ran out). This makes each upload self-healing: it retries whatever never
+    finished tagging before, so a photo is never permanently stranded by a passing
+    error. De-duplicated, batch first."""
+    stragglers = [
+        pid
+        for (pid,) in db.query(models.Photo.id)
+        .filter(models.Photo.tagging_status != "done")
+        .order_by(models.Photo.id)
+        .all()
+    ]
+    return list(dict.fromkeys(list(priority_ids) + stragglers))
+
+
 def _tag_photos_task(photo_ids: list[int]) -> None:
-    """Background task: tag the just-uploaded photos with Gemini, one at a time,
-    pacing requests to stay under the API's per-minute rate limit.
+    """Background task: tag the just-uploaded photos (and any earlier stragglers)
+    with Groq.
 
     Runs after the upload response has already been returned, so it can take as
     long as it needs. It opens its own DB session (the request-scoped one is
     closed once the response is sent) and commits after each photo, so the
     frontend - which polls the folder's photos - sees tags appear incrementally.
-    Per-photo failures are isolated: one bad image marks only itself "failed".
+
+    `groq_rpm_limiter` paces calls against the per-minute free-tier cap - the
+    first few calls in any 60s window go through immediately (a "burst"), and
+    only larger batches pay a cooldown. If the API reports the per-*day* cap is
+    exhausted, the rest of the queue is marked "rate_limited" and the task returns
+    early; `is_daily_quota_exhausted()` then lets later batches today skip straight
+    to "rate_limited" without spending a call. Transient errors (per-minute 429s,
+    network blips) leave a photo "rate_limited"/"failed" and are retried by the
+    next upload's task (see `_tagging_queue`), so nothing stays stranded.
     """
     db = SessionLocal()
     try:
-        for index, photo_id in enumerate(photo_ids):
-            # Space out calls (skip the wait before the very first one) so a
-            # large batch never exceeds the Gemini free-tier 15 requests/minute.
-            if index > 0:
-                time.sleep(SECONDS_BETWEEN_TAGGING_CALLS)
+        queue = _tagging_queue(db, photo_ids)
+        for index, photo_id in enumerate(queue):
+            if is_daily_quota_exhausted():
+                _mark_rate_limited(db, queue[index:])
+                return
 
             photo = db.query(models.Photo).filter(models.Photo.id == photo_id).first()
             if photo is None:
                 continue  # deleted before we got to it
 
             original_path = os.path.join(UPLOAD_DIR, os.path.basename(photo.file_path))
+
+            groq_rpm_limiter.acquire()
             try:
                 categories = predict_categories(original_path)
                 photo.categories = ",".join(categories)
                 photo.tagging_status = "done"
+            except RateLimitError as exc:
+                if _is_daily_quota_error(exc):
+                    mark_daily_quota_exhausted()
+                    _mark_rate_limited(db, queue[index:])
+                    return
+                # Per-minute 429 (RPM/TPM) - a safety net; the limiter should
+                # normally prevent this. Wait out Groq's suggested delay and retry
+                # once; if it still trips, leave it "rate_limited" (retryable +
+                # shows the "Queued" badge) rather than the dead-end "failed".
+                time.sleep(_retry_delay_seconds(exc))
+                try:
+                    categories = predict_categories(original_path)
+                    photo.categories = ",".join(categories)
+                    photo.tagging_status = "done"
+                except Exception:
+                    photo.tagging_status = "rate_limited"
             except Exception:
-                # Tagging is best-effort: a network/API hiccup on one photo
-                # leaves it untagged ("failed") but never blocks the rest.
+                # Tagging is best-effort: a network/API hiccup on one photo leaves
+                # it "failed", but the next upload's task will retry it.
                 photo.tagging_status = "failed"
             db.commit()
     finally:
@@ -344,7 +419,7 @@ async def upload_photos(
     """Accepts one or many files in a single multipart request (the frontend's
     file picker uses the `multiple` attribute). Each file is validated, saved to
     disk with its thumbnail, and recorded in the DB as `tagging_status="pending"`
-    - then the response returns immediately. The actual Gemini classification
+    - then the response returns immediately. The actual Groq classification
     runs afterwards in a background task (`_tag_photos_task`), rate-limited so
     even a 50-photo bulk upload stays under the API's per-minute ceiling. The
     frontend polls the folder's photos until none are still "pending".
@@ -361,38 +436,41 @@ async def upload_photos(
 
     saved_photos: list[models.Photo] = []
     for i, upload in enumerate(files):
-        extension = os.path.splitext(upload.filename or "")[1].lower()
         contents = await upload.read()
         if len(contents) > MAX_FILE_SIZE_BYTES:
             raise HTTPException(
                 status_code=400,
-                detail=f"'{upload.filename}' is too large (max 10 MB)",
+                detail=f"'{upload.filename}' is too large (max {MAX_FILE_SIZE_BYTES // (1024 * 1024)} MB)",
             )
-
-        # Generate a random filename (shared stem for the original and its
-        # thumbnail) so user-supplied names can never traverse directories or
-        # collide with existing files on disk.
-        stem = uuid.uuid4().hex
-        stored_filename = f"{stem}{extension}"
-        disk_path = os.path.join(UPLOAD_DIR, stored_filename)
-        with open(disk_path, "wb") as out_file:
-            out_file.write(contents)
-
-        # Thumbnails are always re-encoded as JPEG (regardless of the
-        # original's format), so the stem alone - plus a fixed `.jpg` -
-        # is enough to keep it distinct; it lives in a separate directory
-        # from the original so there's no collision risk either way.
-        thumbnail_url = await run_in_threadpool(_save_thumbnail_and_get_url, disk_path, f"{stem}.jpg")
 
         # Capture date for chronological ordering (see _photo_order_clause).
         # Prefer the EXIF timestamp; for images without one (screenshots, edited
         # PNGs) fall back to the original file's last-modified time supplied by
         # the client, which tracks the real photo date far better than upload
         # time. Only if neither is available does sorting fall back to
-        # `uploaded_at`.
-        taken_at = await run_in_threadpool(read_taken_at, disk_path)
+        # `uploaded_at`. This MUST run on the original bytes, before
+        # `compress_original` strips EXIF.
+        taken_at = await run_in_threadpool(read_taken_at_from_bytes, contents)
         if taken_at is None and i < len(file_mtimes) and file_mtimes[i] > 0:
             taken_at = datetime.fromtimestamp(file_mtimes[i] / 1000)
+
+        # Re-encode the original to a compact, visually-indistinguishable JPEG so
+        # multi-MB phone photos don't sit on disk byte-for-byte. Every stored
+        # original is therefore JPEG, so the filename is always `{stem}.jpg`.
+        compressed = await run_in_threadpool(compress_original, contents)
+
+        # Generate a random filename (shared stem for the original and its
+        # thumbnail) so user-supplied names can never traverse directories or
+        # collide with existing files on disk.
+        stem = uuid.uuid4().hex
+        stored_filename = f"{stem}.jpg"
+        disk_path = os.path.join(UPLOAD_DIR, stored_filename)
+        with open(disk_path, "wb") as out_file:
+            out_file.write(compressed)
+
+        # Thumbnail is re-encoded as JPEG from the (already compressed) original;
+        # it lives in a separate directory so the shared stem can't collide.
+        thumbnail_url = await run_in_threadpool(_save_thumbnail_and_get_url, disk_path, f"{stem}.jpg")
 
         # Tags are filled in later by the background task; start empty/pending.
         photo = models.Photo(
@@ -410,7 +488,7 @@ async def upload_photos(
     for photo in saved_photos:
         db.refresh(photo)
 
-    # Queue Gemini tagging to run after this response is sent. IDs (not ORM
+    # Queue Groq tagging to run after this response is sent. IDs (not ORM
     # instances) are handed off because this request's session closes once we
     # return; the task opens its own session.
     background_tasks.add_task(_tag_photos_task, [photo.id for photo in saved_photos])
