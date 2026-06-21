@@ -64,9 +64,6 @@ pip install -r requirements.txt
 > in-place column renames, so delete `backend/travel_app.db` (and optionally
 > `backend/uploads/`) and re-run `python seed.py` to recreate the schema.
 
-Seed the database with a demo user, a sample folder ("Amsterdam 2026"), and
-five mock photos (one per category) so the frontend has something to show:
-
 ```powershell
 python seed.py
 ```
